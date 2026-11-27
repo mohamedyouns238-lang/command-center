@@ -1,9 +1,6 @@
 name: Deploy data worker (Cloudflare D1)
 
 on:
-  push:
-    branches: [main]
-    paths: ["cloudflare-worker-data/**"]
   workflow_dispatch:
 
 jobs:
