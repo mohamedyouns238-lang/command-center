@@ -3,7 +3,8 @@ name: Build APK and publish release
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["app/**", "gradle/**", "*.kts", "gradle.properties", ".github/workflows/build-apk.yml"]
 
 permissions:
   contents: write
