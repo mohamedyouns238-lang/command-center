@@ -15,5 +15,5 @@ ALLOWED_WEB_ORIGINS = ""
 [[d1_databases]]
 binding = "DB"
 database_name = "msh-command-center-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "20fdc492-176e-44b1-be21-1ae4fdad1d38"
 migrations_dir = "migrations"
