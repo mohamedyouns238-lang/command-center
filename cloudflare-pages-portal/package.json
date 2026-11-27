@@ -1,0 +1,10 @@
+{
+  "name": "msh-official-portal-pages",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Pages Free static public portal for MSH Official Command Center",
+  "scripts": {
+    "test": "node --test test/portal.test.mjs"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "مركز القيادة والتواصل",
+  "description": "مركز القيادة والتواصل لخدمة المواطنين - المنظومة الرقمية الموحدة لخدمة المواطنين والاستشارات والمتابعة الإدارية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

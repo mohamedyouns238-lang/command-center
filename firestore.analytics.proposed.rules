@@ -1,0 +1,431 @@
+rules_version = '2';
+
+// ============================================================================
+// PROPOSED FIRESTORE SECURITY RULES — VISIT & VIEW ANALYTICS SYSTEM ONLY
+// ============================================================================
+// NOTE:
+// - Standalone PROPOSED ruleset for local review & Firestore emulator testing.
+// - Production /firestore.rules has NOT been modified or deployed.
+// - OWNER privilege is hardened: requires fixed trusted OWNER UID + verified
+//   official email + active staff_roles/{uid} OWNER document. Email alone,
+//   unverified email, wrong UID, or disabled OWNER record all FAIL.
+// - Visitors, guests, and non-owner staff have ZERO read/write access.
+// - Only the two isolated Cloudflare Worker Firebase Custom-Token identities
+//   may create PENDING events, strictly locked to their own source & canonical
+//   approved target allowlist.
+// - Atomic aggregation enforces event-to-batch-receipt membership via getAfter()
+//   and monotonic non-negative stats counters with anti-replay lastBatchId.
+// - Deletion requires BOTH processed state AND verified presence of eventId
+//   inside analytics_rollup_batches/{processedByBatchId}.processedEventIds.
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Hardened OWNER & Role Verification ----------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedOfficialOwnerEmail() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'mohamed4saleh9@gmail.com' &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    function hasActiveOwnerStaffDocByUid() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.isActive == true &&
+             get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role in ['OWNER', 'مالك'] &&
+             (!('status' in get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data) ||
+              get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.status == 'ACTIVE');
+    }
+
+    // Hardened OWNER check aligned with AuthRepository.KNOWN_OWNER_UID:
+    // Email alone is NEVER sufficient; requires ALL THREE:
+    // 1. Fixed trusted UID (`CNafwbZtPpNLNpIbHeYQcLgvKp83`)
+    // 2. Verified official email (`email_verified == true` & official email)
+    // 3. Active staff_roles/{uid} document with OWNER role (`isActive == true`, `status == 'ACTIVE'`)
+    function isOwner() {
+      return request.auth != null &&
+             request.auth.uid == 'CNafwbZtPpNLNpIbHeYQcLgvKp83' &&
+             hasVerifiedOfficialOwnerEmail() &&
+             hasActiveOwnerStaffDocByUid();
+    }
+
+    // ---------- Isolated Cloudflare Worker Ingestor Identities ----------
+
+    function isAndroidIngestor() {
+      return isSignedIn() &&
+             request.auth.uid == 'cf_worker_android_ingestor' &&
+             'ingest_source' in request.auth.token &&
+             request.auth.token.ingest_source == 'ANDROID_APP';
+    }
+
+    function isWebIngestor() {
+      return isSignedIn() &&
+             request.auth.uid == 'cf_worker_web_ingestor' &&
+             'ingest_source' in request.auth.token &&
+             request.auth.token.ingest_source == 'PUBLIC_WEB';
+    }
+
+    // ---------- Canonical Approved Target Allowlist (1:1 Parity with Worker & Android) ----------
+
+    function isValidApprovedTarget(targetType, targetId) {
+      return targetType is string &&
+             targetId is string &&
+             targetId.matches('^[A-Za-z0-9_-]{1,120}$') && (
+        (targetType == 'APP_SCREEN' && targetId in [
+          'PUBLIC_HOME',
+          'ABOUT_US',
+          'PUBLIC_NEWS',
+          'PUBLIC_SERVICES',
+          'PUBLIC_CONTACT',
+          'NATIONAL_INITIATIVES',
+          'CITIZEN_TOOLS',
+          'DAILY_WISDOM',
+          'PRIVACY_POLICY',
+          'MEDIA_UNION_PORTAL',
+          'RADIO_EGYPT_NOW'
+        ]) ||
+        (targetType == 'OFFICIAL_ENTITY' && targetId in [
+          'entity_anfaakum',
+          'entity_anti_corruption',
+          'entity_future_leaders_2030',
+          'entity_enn_network',
+          'entity_egypt_without_cancer',
+          'entity_egyptian_leaders_party',
+          'entity_anti_harassment',
+          'entity_together_for_change',
+          'entity_lessa_eldonia_bkhair',
+          'entity_radio_rnn',
+          'entity_media_union',
+          'entity_tawazon'
+        ]) ||
+        (targetType == 'BIO_PROFILE' && targetId == 'counselor_hanafy_official') ||
+        (targetType == 'NEWS_POST')
+      );
+    }
+
+    function isValidCairoDate(d) {
+      return d is string &&
+             d.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidBatchIdString(b) {
+      return b is string && b.size() >= 8 && b.size() <= 128 && b.matches('^[A-Za-z0-9_-]{8,128}$');
+    }
+
+    function isValidAnalyticsEventCreate(eventId, data) {
+      return eventId.matches('^[a-f0-9]{64}$') &&
+             data.keys().hasOnly([
+               'eventId',
+               'targetType',
+               'targetId',
+               'targetKey',
+               'source',
+               'cairoDate',
+               'createdAt',
+               'state',
+               'processedAt',
+               'processedByBatchId'
+             ]) &&
+             data.eventId == eventId &&
+             isValidApprovedTarget(data.targetType, data.targetId) &&
+             data.targetKey == data.targetType + '__' + data.targetId &&
+             isValidCairoDate(data.cairoDate) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.createdAt >= request.time - duration.value(5, 'm') &&
+             data.state == 'PENDING' &&
+             data.processedAt == null &&
+             data.processedByBatchId == null;
+    }
+
+    function isValidOwnerEventTransition(eventId, existing, incoming) {
+      return existing.state == 'PENDING' &&
+             incoming.state in ['COMMITTED', 'IGNORED_INVALID'] &&
+             incoming.keys().hasOnly([
+               'eventId',
+               'targetType',
+               'targetId',
+               'targetKey',
+               'source',
+               'cairoDate',
+               'createdAt',
+               'state',
+               'processedAt',
+               'processedByBatchId'
+             ]) &&
+             incoming.eventId == existing.eventId &&
+             incoming.targetType == existing.targetType &&
+             incoming.targetId == existing.targetId &&
+             incoming.targetKey == existing.targetKey &&
+             incoming.source == existing.source &&
+             incoming.cairoDate == existing.cairoDate &&
+             incoming.createdAt == existing.createdAt &&
+             incoming.processedAt is timestamp &&
+             incoming.processedAt <= request.time &&
+             isValidBatchIdString(incoming.processedByBatchId) &&
+             // Atomic linkage: batch receipt MUST exist in this commit AND list this exact eventId
+             existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(incoming.processedByBatchId)) &&
+             eventId in getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(incoming.processedByBatchId)).data.processedEventIds &&
+             // Atomic linkage: global_summary MUST advance to this exact batchId in this commit
+             existsAfter(/databases/$(database)/documents/analytics_meta/global_summary) &&
+             getAfter(/databases/$(database)/documents/analytics_meta/global_summary).data.lastCommittedBatchId == incoming.processedByBatchId;
+    }
+
+    // 1. Append-only Visit Event Ledger
+    match /analytics_visit_events/{eventId} {
+      allow create: if (
+        (isAndroidIngestor() && request.resource.data.source == 'ANDROID_APP') ||
+        (isWebIngestor() && request.resource.data.source == 'PUBLIC_WEB')
+      ) && isValidAnalyticsEventCreate(eventId, request.resource.data);
+
+      allow read: if isOwner();
+
+      allow update: if isOwner() &&
+        isValidOwnerEventTransition(eventId, resource.data, request.resource.data);
+
+      // Safe two-phase deletion: requires processed state AND verified membership of eventId
+      // inside analytics_rollup_batches/{processedByBatchId}.processedEventIds
+      allow delete: if isOwner() &&
+        resource.data.state in ['COMMITTED', 'IGNORED_INVALID'] &&
+        resource.data.processedAt is timestamp &&
+        isValidBatchIdString(resource.data.processedByBatchId) &&
+        exists(/databases/$(database)/documents/analytics_rollup_batches/$(resource.data.processedByBatchId)) &&
+        get(/databases/$(database)/documents/analytics_rollup_batches/$(resource.data.processedByBatchId)).data.batchId == resource.data.processedByBatchId &&
+        eventId in get(/databases/$(database)/documents/analytics_rollup_batches/$(resource.data.processedByBatchId)).data.processedEventIds;
+    }
+
+    // 2. Aggregated Content Stats (Cumulative per targetKey) — OWNER ONLY, Monotonic & Non-Negative
+    match /analytics_content_stats/{targetKey} {
+      allow read: if isOwner();
+
+      allow create: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'targetKey', 'targetType', 'targetId', 'displayName',
+          'totalViews', 'androidViews', 'webViews', 'lastViewedAtMillis', 'lastBatchId'
+        ]) &&
+        request.resource.data.targetKey == targetKey &&
+        isValidApprovedTarget(request.resource.data.targetType, request.resource.data.targetId) &&
+        request.resource.data.targetKey == request.resource.data.targetType + '__' + request.resource.data.targetId &&
+        request.resource.data.displayName is string &&
+        request.resource.data.displayName.size() >= 1 &&
+        request.resource.data.displayName.size() <= 200 &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.totalViews >= 1 &&
+        request.resource.data.totalViews <= 20 &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.androidViews >= 0 &&
+        request.resource.data.webViews is int &&
+        request.resource.data.webViews >= 0 &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        request.resource.data.lastViewedAtMillis is int &&
+        request.resource.data.lastViewedAtMillis > 0 &&
+        isValidBatchIdString(request.resource.data.lastBatchId) &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastBatchId));
+
+      allow update: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'targetKey', 'targetType', 'targetId', 'displayName',
+          'totalViews', 'androidViews', 'webViews', 'lastViewedAtMillis', 'lastBatchId'
+        ]) &&
+        request.resource.data.targetKey == resource.data.targetKey &&
+        request.resource.data.targetType == resource.data.targetType &&
+        request.resource.data.targetId == resource.data.targetId &&
+        request.resource.data.displayName is string &&
+        request.resource.data.displayName.size() >= 1 &&
+        request.resource.data.displayName.size() <= 200 &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.webViews is int &&
+        request.resource.data.totalViews > resource.data.totalViews &&
+        request.resource.data.totalViews - resource.data.totalViews <= 20 &&
+        request.resource.data.androidViews >= resource.data.androidViews &&
+        request.resource.data.webViews >= resource.data.webViews &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        request.resource.data.lastViewedAtMillis is int &&
+        request.resource.data.lastViewedAtMillis >= resource.data.lastViewedAtMillis &&
+        isValidBatchIdString(request.resource.data.lastBatchId) &&
+        request.resource.data.lastBatchId != resource.data.lastBatchId &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastBatchId));
+
+      allow delete: if false;
+    }
+
+    // 3. Aggregated Daily Stats (Per cairoDate + targetKey) — OWNER ONLY, Monotonic & Non-Negative
+    match /analytics_daily_stats/{dayTargetKey} {
+      allow read: if isOwner();
+
+      allow create: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'docId', 'cairoDate', 'targetKey', 'targetType', 'targetId',
+          'totalViews', 'androidViews', 'webViews', 'lastBatchId'
+        ]) &&
+        request.resource.data.docId == dayTargetKey &&
+        isValidCairoDate(request.resource.data.cairoDate) &&
+        isValidApprovedTarget(request.resource.data.targetType, request.resource.data.targetId) &&
+        request.resource.data.targetKey == request.resource.data.targetType + '__' + request.resource.data.targetId &&
+        dayTargetKey == request.resource.data.cairoDate + '__' + request.resource.data.targetKey &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.totalViews >= 1 &&
+        request.resource.data.totalViews <= 20 &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.androidViews >= 0 &&
+        request.resource.data.webViews is int &&
+        request.resource.data.webViews >= 0 &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        isValidBatchIdString(request.resource.data.lastBatchId) &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastBatchId));
+
+      allow update: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'docId', 'cairoDate', 'targetKey', 'targetType', 'targetId',
+          'totalViews', 'androidViews', 'webViews', 'lastBatchId'
+        ]) &&
+        request.resource.data.docId == resource.data.docId &&
+        request.resource.data.cairoDate == resource.data.cairoDate &&
+        request.resource.data.targetKey == resource.data.targetKey &&
+        request.resource.data.targetType == resource.data.targetType &&
+        request.resource.data.targetId == resource.data.targetId &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.webViews is int &&
+        request.resource.data.totalViews > resource.data.totalViews &&
+        request.resource.data.totalViews - resource.data.totalViews <= 20 &&
+        request.resource.data.androidViews >= resource.data.androidViews &&
+        request.resource.data.webViews >= resource.data.webViews &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        isValidBatchIdString(request.resource.data.lastBatchId) &&
+        request.resource.data.lastBatchId != resource.data.lastBatchId &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastBatchId));
+
+      allow delete: if false;
+    }
+
+    // 4. Aggregator Metadata (Global Summary + Bounded Distributed Lease Lock) — OWNER ONLY
+    match /analytics_meta/global_summary {
+      allow read: if isOwner();
+
+      allow create: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'totalViews', 'androidViews', 'webViews',
+          'lastCommittedBatchId', 'lastAggregatedAtMillis', 'totalCommittedBatches'
+        ]) &&
+        isValidBatchIdString(request.resource.data.lastCommittedBatchId) &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)) &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.webViews is int &&
+        request.resource.data.totalViews >= 0 &&
+        request.resource.data.androidViews >= 0 &&
+        request.resource.data.webViews >= 0 &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        request.resource.data.totalViews == getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.totalViewsDelta &&
+        request.resource.data.androidViews == getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.androidViewsDelta &&
+        request.resource.data.webViews == getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.webViewsDelta &&
+        request.resource.data.totalCommittedBatches == 1 &&
+        request.resource.data.lastAggregatedAtMillis is int &&
+        request.resource.data.lastAggregatedAtMillis > 0;
+
+      allow update: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'totalViews', 'androidViews', 'webViews',
+          'lastCommittedBatchId', 'lastAggregatedAtMillis', 'totalCommittedBatches'
+        ]) &&
+        isValidBatchIdString(request.resource.data.lastCommittedBatchId) &&
+        request.resource.data.lastCommittedBatchId != resource.data.lastCommittedBatchId &&
+        existsAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)) &&
+        request.resource.data.totalViews is int &&
+        request.resource.data.androidViews is int &&
+        request.resource.data.webViews is int &&
+        request.resource.data.totalViews == resource.data.totalViews + getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.totalViewsDelta &&
+        request.resource.data.androidViews == resource.data.androidViews + getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.androidViewsDelta &&
+        request.resource.data.webViews == resource.data.webViews + getAfter(/databases/$(database)/documents/analytics_rollup_batches/$(request.resource.data.lastCommittedBatchId)).data.webViewsDelta &&
+        request.resource.data.totalViews == request.resource.data.androidViews + request.resource.data.webViews &&
+        request.resource.data.totalCommittedBatches == resource.data.totalCommittedBatches + 1 &&
+        request.resource.data.lastAggregatedAtMillis is int &&
+        request.resource.data.lastAggregatedAtMillis >= resource.data.lastAggregatedAtMillis;
+
+      allow delete: if false;
+    }
+
+    match /analytics_meta/aggregator_lock {
+      allow read: if isOwner();
+
+      allow create, update: if isOwner() &&
+        request.resource.data.keys().hasOnly([
+          'lockOwnerDeviceId', 'acquiredAtMillis', 'leaseExpiresAtMillis'
+        ]) &&
+        request.resource.data.lockOwnerDeviceId is string &&
+        request.resource.data.lockOwnerDeviceId.size() >= 4 &&
+        request.resource.data.lockOwnerDeviceId.size() <= 128 &&
+        request.resource.data.acquiredAtMillis is int &&
+        request.resource.data.acquiredAtMillis > 0 &&
+        request.resource.data.leaseExpiresAtMillis is int &&
+        request.resource.data.leaseExpiresAtMillis > request.resource.data.acquiredAtMillis &&
+        request.resource.data.leaseExpiresAtMillis <= request.resource.data.acquiredAtMillis + 300000;
+
+      allow delete: if isOwner();
+    }
+
+    // 5. Immutable Aggregation Commit Receipts — OWNER ONLY (Strictly Create-Once, Never Updated/Deleted)
+    match /analytics_rollup_batches/{batchId} {
+      allow read: if isOwner();
+
+      allow create: if isOwner() &&
+        isValidBatchIdString(batchId) &&
+        request.resource.data.keys().hasOnly([
+          'batchId',
+          'eventCount',
+          'committedEventCount',
+          'ignoredEventCount',
+          'totalViewsDelta',
+          'androidViewsDelta',
+          'webViewsDelta',
+          'committedAt',
+          'deviceId',
+          'processedEventIds'
+        ]) &&
+        request.resource.data.batchId == batchId &&
+        request.resource.data.processedEventIds is list &&
+        request.resource.data.processedEventIds.size() >= 1 &&
+        request.resource.data.processedEventIds.size() <= 20 &&
+        request.resource.data.eventCount is int &&
+        request.resource.data.eventCount == request.resource.data.processedEventIds.size() &&
+        request.resource.data.committedEventCount is int &&
+        request.resource.data.committedEventCount >= 0 &&
+        request.resource.data.committedEventCount <= 20 &&
+        request.resource.data.ignoredEventCount is int &&
+        request.resource.data.ignoredEventCount >= 0 &&
+        request.resource.data.ignoredEventCount <= 20 &&
+        request.resource.data.committedEventCount + request.resource.data.ignoredEventCount == request.resource.data.eventCount &&
+        request.resource.data.totalViewsDelta is int &&
+        request.resource.data.totalViewsDelta == request.resource.data.committedEventCount &&
+        request.resource.data.androidViewsDelta is int &&
+        request.resource.data.androidViewsDelta >= 0 &&
+        request.resource.data.webViewsDelta is int &&
+        request.resource.data.webViewsDelta >= 0 &&
+        request.resource.data.androidViewsDelta + request.resource.data.webViewsDelta == request.resource.data.totalViewsDelta &&
+        request.resource.data.committedAt is timestamp &&
+        request.resource.data.committedAt <= request.time &&
+        request.resource.data.deviceId is string &&
+        request.resource.data.deviceId.size() >= 4 &&
+        request.resource.data.deviceId.size() <= 128 &&
+        existsAfter(/databases/$(database)/documents/analytics_meta/global_summary) &&
+        getAfter(/databases/$(database)/documents/analytics_meta/global_summary).data.lastCommittedBatchId == batchId;
+
+      allow update, delete: if false;
+    }
+
+    // Default deny for any other document in this standalone proposed ruleset
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "msh-storage-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hardened Cloudflare Workers Free storage gateway bridging MSH Command Center Android app & Cloudflare Pages to private Backblaze B2 bucket msh-command-center-vault-2026",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs"
+  }
+}

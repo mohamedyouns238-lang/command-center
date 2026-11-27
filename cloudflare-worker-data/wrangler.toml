@@ -1,0 +1,19 @@
+# Cloudflare Workers Free + D1 Free — MSH Data Gateway
+# Create the database once:   npx wrangler d1 create msh-command-center-db
+# Then paste the printed database_id below (it is an identifier, not a secret).
+# Apply schema:               npx wrangler d1 migrations apply msh-command-center-db --remote
+name = "msh-data-gateway"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "gen-lang-client-0811284519"
+OWNER_UID = "CNafwbZtPpNLNpIbHeYQcLgvKp83"
+OWNER_EMAIL = "mohamed4saleh9@gmail.com"
+ALLOWED_WEB_ORIGINS = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "msh-command-center-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"

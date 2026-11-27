@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaffMember() {
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.isActive == true) ||
+        (request.auth.token.email != null &&
+         exists(/databases/$(database)/documents/staff_roles/$(request.auth.token.email)) &&
+         get(/databases/$(database)/documents/staff_roles/$(request.auth.token.email)).data.isActive == true)
+      );
+    }
+
+    function getStaffData() {
+      return exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data
+        : get(/databases/$(database)/documents/staff_roles/$(request.auth.token.email)).data;
+    }
+
+    function hasRole(targetRole) {
+      return isStaffMember() && getStaffData().role == targetRole;
+    }
+
+    function isOwner() {
+      return (isSignedIn() && request.auth.token.email == 'mohamed4saleh9@gmail.com') ||
+             hasRole('OWNER') ||
+             (isStaffMember() && getStaffData().role == 'مالك');
+    }
+
+    function isEditorialManager() {
+      return isOwner() || hasRole('EDITORIAL_MANAGER');
+    }
+
+    function isEditor() {
+      return isEditorialManager() || hasRole('EDITOR');
+    }
+
+    function isSecretary() {
+      return isOwner() || hasRole('SECRETARY');
+    }
+
+    function isDepartmentManager() {
+      return isOwner() || isSecretary() || hasRole('DEPARTMENT_MANAGER');
+    }
+
+    // 1. Staff roles management: Only Owner can create/update/delete staff roles.
+    // Non-owners can never edit any role, and staff can read their own profile or Owner can read all.
+    match /staff_roles/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || request.auth.token.email == userId || isSecretary() || isOwner());
+      allow create, update, delete: if isOwner() && (request.auth.uid != userId || request.resource.data.role == 'OWNER');
+    }
+
+    // 1b. Dynamic Job Titles Directory: Stored in Firestore, managed by Owner
+    match /job_titles/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // 2. News and Official Statements: distinction between drafts and published
+    match /news/{newsId} {
+      allow read: if resource.data.isDraft == false || isEditor();
+
+      allow create: if isEditor() &&
+        (isEditorialManager() || request.resource.data.isDraft == true) &&
+        request.resource.data.title is string && request.resource.data.title.size() <= 200 &&
+        request.resource.data.summary is string && request.resource.data.summary.size() <= 1000;
+
+      allow update: if isEditorialManager() ||
+        (isEditor() && resource.data.isDraft == true && request.resource.data.isDraft == true);
+
+      allow delete: if isEditorialManager();
+    }
+
+    // 3. National Initiatives & Training Courses: Public read, Editorial Manager / Owner write
+    match /initiatives/{id} {
+      allow read: if true;
+      allow write: if isEditorialManager();
+    }
+
+    match /courses/{id} {
+      allow read: if true;
+      allow write: if isEditorialManager();
+    }
+
+    match /course_enrollments/{id} {
+      allow create: if request.resource.data.traineeName is string &&
+                       request.resource.data.traineeName.size() >= 3 &&
+                       request.resource.data.traineeName.size() <= 100 &&
+                       request.resource.data.phone is string &&
+                       request.resource.data.phone.size() >= 8 &&
+                       request.resource.data.phone.size() <= 30 &&
+                       request.resource.data.courseTitle is string &&
+                       request.resource.data.courseTitle.size() <= 200 &&
+                       request.resource.data.status is string;
+      allow read, update, delete: if isSecretary() || isEditorialManager();
+    }
+
+    // 4. Public submissions with strict validation and length limits
+    match /consultations/{id} {
+      allow create: if request.resource.data.clientName is string &&
+                       request.resource.data.clientName.size() <= 100 &&
+                       request.resource.data.details is string &&
+                       request.resource.data.details.size() <= 3000;
+      allow read, update, delete: if isSecretary();
+    }
+
+    match /advertising_requests/{id} {
+      allow create: if request.resource.data.campaignTitle is string &&
+                       request.resource.data.campaignTitle.size() <= 150 &&
+                       request.resource.data.entityName is string &&
+                       request.resource.data.entityName.size() <= 150;
+      allow read, update, delete: if isSecretary();
+    }
+
+    match /article_submissions/{id} {
+      allow create: if request.resource.data.authorName is string &&
+                       request.resource.data.authorName.size() <= 100 &&
+                       request.resource.data.title is string &&
+                       request.resource.data.title.size() <= 200 &&
+                       request.resource.data.articleBody is string &&
+                       request.resource.data.articleBody.size() <= 15000;
+      allow read, update, delete: if isEditorialManager();
+    }
+
+    match /citizen_complaints/{id} {
+      allow create: if request.resource.data.citizenName is string &&
+                       request.resource.data.citizenName.size() <= 100 &&
+                       request.resource.data.details is string &&
+                       request.resource.data.details.size() <= 3000;
+      allow read, update, delete: if isSecretary();
+    }
+
+    match /general_inquiries/{id} {
+      allow create: if request.resource.data.senderName is string &&
+                       request.resource.data.senderName.size() <= 100 &&
+                       request.resource.data.message is string &&
+                       request.resource.data.message.size() <= 3000 &&
+                       request.resource.data.status == 'مسجلة وقيد المراجعة';
+      allow read, update, delete: if isSecretary();
+    }
+
+    // 5. Daily Notes & Personal Owner Vault (STRICT OWNER ONLY — zero access for guests or staff)
+    match /daily_notes/{id} {
+      allow read, create, update, delete: if isOwner();
+    }
+
+    match /office_tasks/{id} {
+      allow read, write: if isStaffMember();
+    }
+
+    match /office_appointments/{id} {
+      allow read, write: if isStaffMember();
+    }
+
+    match /executive_decisions/{id} {
+      allow read: if true;
+      allow write: if isOwner() || isSecretary();
+    }
+
+    match /projects/{id} {
+      allow read, write: if isStaffMember();
+    }
+
+    match /payments/{id} {
+      allow read: if isSecretary();
+      allow write: if isSecretary();
+    }
+
+    match /client_records/{id} {
+      allow read, write: if isSecretary();
+    }
+
+    // 6. Site Content, Biography, Department Profiles & Contact Channels
+    match /site_content/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    match /department_profiles/{id} {
+      allow read: if true;
+      allow write: if isOwner() || isDepartmentManager();
+    }
+
+    match /contact_channels/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // 7. Security & Banned Users: Owner only
+    match /banned_users/{id} {
+      allow read, write: if isOwner();
+    }
+
+    // 8. Administrative Audit Logs: Immutable, verifiable executor
+    match /audit_logs/{id} {
+      allow create: if isSignedIn() &&
+                       (request.resource.data.executorUid == request.auth.uid ||
+                        request.resource.data.executorUid == request.auth.token.email ||
+                        isOwner()) &&
+                       request.resource.data.actionType is string &&
+                       request.resource.data.timestamp is string;
+      allow read: if isStaffMember();
+      allow update, delete: if false; // Strictly immutable
+    }
+
+    // 9. Official Documents Archive
+    match /official_documents/{id} {
+      allow read: if isStaffMember();
+      allow write: if isSecretary() || isOwner();
+    }
+
+    // 10. CRM Contacts Directory
+    match /crm_contacts/{id} {
+      allow read, write: if isSecretary() || isOwner();
+    }
+
+    // 11. Social Publishing & Media Calendar
+    match /social_posts/{id} {
+      allow read: if isStaffMember();
+      allow write: if isEditor() || isOwner();
+    }
+
+    match /media_calendar_events/{id} {
+      allow read, write: if isStaffMember();
+    }
+
+    // 12. Staff Live Activity and Heartbeat Tracker
+    match /staff_activity_logs/{id} {
+      allow read: if isOwner();
+      allow create, update: if isSignedIn() && (request.auth.uid == id || isOwner());
+      allow delete: if isOwner();
+    }
+
+    // 13. Daily Wisdom Library (Public reads published items only; Owner manages all)
+    function isValidDailyWisdom(data) {
+      return data.text is string && data.text.size() >= 3 && data.text.size() <= 1000 &&
+             data.isPublished is bool &&
+             (!('author' in data) || (data.author is string && data.author.size() <= 200)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+             (!('dailyMessage' in data) || (data.dailyMessage is string && data.dailyMessage.size() <= 1500)) &&
+             (!('dailyChallenge' in data) || (data.dailyChallenge is string && data.dailyChallenge.size() <= 800)) &&
+             (!('motivationalClosing' in data) || (data.motivationalClosing is string && data.motivationalClosing.size() <= 500)) &&
+             (!('challengeCategory' in data) || (data.challengeCategory is string && data.challengeCategory.size() <= 100)) &&
+             (!('scheduledDate' in data) || (data.scheduledDate is string && data.scheduledDate.size() <= 20)) &&
+             (!('sequenceOrder' in data) || data.sequenceOrder is int) &&
+             (!('isPinnedToday' in data) || data.isPinnedToday is bool);
+    }
+
+    match /daily_wisdom/{wisdomId} {
+      allow read: if resource.data.isPublished == true || isOwner();
+      allow create, update: if isOwner() && isValidDailyWisdom(request.resource.data);
+      allow delete: if isOwner();
+    }
+  }
+}

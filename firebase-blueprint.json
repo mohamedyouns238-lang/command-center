@@ -1,0 +1,119 @@
+{
+  "$schema": "https://firebase.google.com/schemas/firestore-blueprint/v1.json",
+  "entities": {
+    "StaffRole": {
+      "path": "staff_roles/{userId}",
+      "fields": {
+        "role": { "type": "string" },
+        "fullName": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "timestamp" }
+      }
+    },
+    "News": {
+      "path": "news/{newsId}",
+      "fields": {
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "fullContent": { "type": "string" },
+        "category": { "type": "string" },
+        "publishedDate": { "type": "string" },
+        "isUrgent": { "type": "boolean" },
+        "isDraft": { "type": "boolean" },
+        "readingTimeMinutes": { "type": "number" },
+        "source": { "type": "string" }
+      }
+    },
+    "Consultation": {
+      "path": "consultations/{id}",
+      "fields": {
+        "clientName": { "type": "string" },
+        "entityName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "details": { "type": "string" },
+        "consultationType": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "status": { "type": "string" }
+      }
+    },
+    "CitizenComplaint": {
+      "path": "citizen_complaints/{id}",
+      "fields": {
+        "citizenName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "governorate": { "type": "string" },
+        "subject": { "type": "string" },
+        "details": { "type": "string" },
+        "isUrgent": { "type": "boolean" },
+        "referenceCode": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "status": { "type": "string" }
+      }
+    },
+    "OfficeTask": {
+      "path": "office_tasks/{id}",
+      "fields": {
+        "title": { "type": "string" },
+        "assignee": { "type": "string" },
+        "deadline": { "type": "string" },
+        "priority": { "type": "string" },
+        "isCompleted": { "type": "boolean" },
+        "department": { "type": "string" }
+      }
+    },
+    "Appointment": {
+      "path": "office_appointments/{id}",
+      "fields": {
+        "title": { "type": "string" },
+        "guestName": { "type": "string" },
+        "organization": { "type": "string" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "location": { "type": "string" },
+        "status": { "type": "string" }
+      }
+    },
+    "Decision": {
+      "path": "executive_decisions/{id}",
+      "fields": {
+        "decisionNumber": { "type": "string" },
+        "title": { "type": "string" },
+        "date": { "type": "string" },
+        "issuedBy": { "type": "string" },
+        "summary": { "type": "string" },
+        "category": { "type": "string" }
+      }
+    },
+    "ClientRecord": {
+      "path": "client_records/{id}",
+      "fields": {
+        "clientName": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "quotationRef": { "type": "string" },
+        "quotationAmount": { "type": "string" },
+        "approvalStatus": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "deliveryStatus": { "type": "string" }
+      }
+    },
+    "DailyWisdom": {
+      "path": "daily_wisdom/{wisdomId}",
+      "fields": {
+        "text": { "type": "string" },
+        "author": { "type": "string" },
+        "category": { "type": "string" },
+        "dailyMessage": { "type": "string" },
+        "dailyChallenge": { "type": "string" },
+        "motivationalClosing": { "type": "string" },
+        "challengeCategory": { "type": "string" },
+        "scheduledDate": { "type": "string" },
+        "sequenceOrder": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "isPinnedToday": { "type": "boolean" }
+      }
+    }
+  }
+}

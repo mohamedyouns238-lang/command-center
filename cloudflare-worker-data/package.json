@@ -1,0 +1,10 @@
+{
+  "name": "msh-data-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers + D1 JSON document store gateway (owner-only, Firebase ID token auth)",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs"
+  }
+}

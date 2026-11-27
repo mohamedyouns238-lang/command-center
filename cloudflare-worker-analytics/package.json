@@ -1,0 +1,10 @@
+{
+  "name": "msh-analytics-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers Free secure visit analytics ingestion gateway for MSH Official Command Center",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs"
+  }
+}

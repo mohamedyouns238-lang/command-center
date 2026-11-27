@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAllowedImage() {
+      return request.resource != null &&
+             request.resource.size <= 5 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isAllowedComplaintAttachment() {
+      return request.resource != null &&
+             request.resource.size <= 8 * 1024 * 1024 &&
+             (
+               request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') ||
+               request.resource.contentType == 'application/pdf' ||
+               request.resource.contentType == 'application/msword' ||
+               request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+             );
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Citizen complaint attachments (up to 3 files per request, validated on client & rules)
+    match /complaint_attachments/{requestId}/{fileName} {
+      allow create: if isAllowedComplaintAttachment();
+      allow read: if true;
+      allow update, delete: if isSignedIn();
+    }
+
+    // Citizen news submission featured images
+    match /news_submission_images/{submissionId}/{fileName} {
+      allow create: if isAllowedImage();
+      allow read: if true;
+      allow update, delete: if isSignedIn();
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

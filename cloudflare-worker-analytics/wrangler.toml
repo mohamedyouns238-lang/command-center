@@ -1,0 +1,34 @@
+# Cloudflare Workers Free Configuration — MSH Visit Analytics Gateway
+# IMPORTANT:
+# - NEVER put secrets, private keys, or API keys in this file!
+# - Set all secrets exclusively via `wrangler secret put <NAME>`.
+# - Do NOT deploy until Firebase App Check and proposed Firestore rules are approved & configured.
+
+name = "msh-analytics-gateway"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Non-secret identifiers (fill in before deployment):
+FIREBASE_PROJECT_ID = ""
+FIREBASE_PROJECT_NUMBER = ""
+FIREBASE_DATABASE_ID = "ai-studio-android-6c554af4-1ed9-4190-91aa-59ea65fdb437"
+FIREBASE_ANDROID_APP_ID = ""
+# Comma-separated official Cloudflare Pages origins for future PUBLIC_WEB route:
+ALLOWED_WEB_ORIGINS = ""
+
+# Optional FREE Workers KV namespace for cross-datacenter rate limiting
+# (100,000 reads/day & 1,000 writes/day free; eventually consistent across PoPs).
+# Uncomment and fill in your free KV namespace ID if desired:
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = ""
+
+# Required Secrets (configure ONLY via `wrangler secret put` — NEVER commit):
+# - FIREBASE_WEB_API_KEY
+# - FIREBASE_SA_CLIENT_EMAIL
+# - FIREBASE_SA_PRIVATE_KEY
+# - SERVER_MASTER_SECRET       (>= 32 random bytes)
+# - DEVICE_SIGNING_SECRET      (>= 32 random bytes)
+# Optional Secret (for future Cloudflare Pages web route):
+# - TURNSTILE_SECRET_KEY

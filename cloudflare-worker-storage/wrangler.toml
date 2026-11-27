@@ -1,0 +1,32 @@
+# Cloudflare Workers Free Configuration — MSH Storage Gateway (Backblaze B2)
+# IMPORTANT:
+# - NEVER put B2_KEY_ID, B2_APPLICATION_KEY, or B2_BUCKET_ID in this file!
+# - Set the Backblaze secrets exclusively via `wrangler secret put <NAME>` or Cloudflare Dashboard -> Variables and Secrets.
+# - Use ONLY a bucket-scoped, least-privilege Backblaze B2 Application Key
+#   locked to bucket `msh-command-center-vault-2026` with capabilities:
+#   writeFiles, readFiles, listFiles ONLY.
+# - NEVER use a Backblaze Master Application Key in production.
+
+name = "msh-storage-gateway"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Verified non-secret project identifiers (synced with app/google-services.json & AuthRepository.kt):
+B2_BUCKET_NAME = "msh-command-center-vault-2026"
+FIREBASE_PROJECT_ID = "gen-lang-client-0811284519"
+OWNER_UID = "CNafwbZtPpNLNpIbHeYQcLgvKp83"
+OWNER_EMAIL = "mohamed4saleh9@gmail.com"
+APK_PUBLIC_OBJECT_KEY = "releases/msh-command-center-latest.apk"
+MAX_IMAGE_BYTES = "5242880"
+MAX_ATTACHMENT_BYTES = "8388608"
+MAX_APK_BYTES = "104857600"
+# Comma-separated official Cloudflare Pages origins allowed for browser CORS (optional until Pages deployed):
+ALLOWED_WEB_ORIGINS = ""
+
+# Required Cloudflare Worker Secrets (configure ONLY via Cloudflare Secrets — NEVER commit):
+# - B2_KEY_ID             (Scoped Application Key ID — NOT Master Key)
+# - B2_APPLICATION_KEY    (Scoped Application Key secret — NOT Master Key)
+# - B2_BUCKET_ID          (Exact Backblaze B2 Bucket ID for msh-command-center-vault-2026)
+# Optional override if you prefer storing B2_BUCKET_NAME as a Worker variable/secret:
+# - B2_BUCKET_NAME        (Must equal msh-command-center-vault-2026)
